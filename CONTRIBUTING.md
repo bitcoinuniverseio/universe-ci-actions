@@ -57,7 +57,10 @@ collide with old ones, and say in the pull request that consumers will see one
 
 ## Testing a change
 
-There is no unit test suite for these actions. Verify a change by running it:
+The fixtures have tests with a simulated Docker client:
+`node --test scripts/start-fixture.test.mjs`. CI also runs
+`scripts/start-fixture.live.mjs` against the real daemon. The other actions have no
+unit tests. Verify a change by running it:
 
 1. Push your branch here.
 2. In one consuming repository, point a workflow at your branch's commit SHA

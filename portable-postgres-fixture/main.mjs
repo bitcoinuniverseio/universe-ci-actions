@@ -4,6 +4,8 @@ import {
   appendCommandValue,
   dockerCommand,
   hostCandidates,
+  newOwner,
+  removeFixture,
   requiredInput,
   sanitizedIdentity,
   selectReachableHost,
@@ -12,7 +14,8 @@ import {
   waitForPostgres
 } from "./lib.mjs";
 
-let container;
+let owner;
+let id;
 
 async function main() {
   const platform = process.platform;
@@ -31,8 +34,10 @@ async function main() {
   };
   validateFixtureInputs(inputs);
 
-  container = `universe-ci-postgres-${sanitizedIdentity()}`;
+  const container = `universe-ci-postgres-${sanitizedIdentity()}`;
   const publishAddress = "127.0.0.1::5432";
+  owner = newOwner();
+  appendCommandValue(process.env.GITHUB_STATE, "owner", owner);
   startFixture(platform, container, [
     "--label", `universe.ci.run=${process.env.GITHUB_RUN_ID}`,
     "--env", `POSTGRES_DB=${inputs.database}`,
@@ -42,8 +47,13 @@ async function main() {
     // Fixture data lives in memory; see the MySQL fixture.
     "--tmpfs", "/var/lib/postgresql/data:rw,size=3g",
     inputs.image
-  ]);
-  appendCommandValue(process.env.GITHUB_STATE, "container", container);
+  ], {
+    owner,
+    created: (value) => {
+      id = value;
+      appendCommandValue(process.env.GITHUB_STATE, "container_id", id);
+    }
+  });
 
   const port = dockerCommand(platform, ["port", container, "5432/tcp"], { capture: true }).stdout.trim().match(/:(\d+)$/)?.[1];
   if (!port) throw new Error(`Docker did not report a host port for ${container}`);
@@ -61,12 +71,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  if (container) {
-    dockerCommand(process.platform, ["rm", "--force", container], {
-      capture: true,
-      allowFailure: true
-    });
-  }
   console.error(`::error::${error.message}`);
   process.exitCode = 1;
+  if (owner) removeFixture(process.platform, { id, owner });
 });

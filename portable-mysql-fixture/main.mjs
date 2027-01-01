@@ -4,6 +4,8 @@ import {
   appendCommandValue,
   dockerCommand,
   hostCandidates,
+  newOwner,
+  removeFixture,
   requiredInput,
   sanitizedIdentity,
   selectReachableHost,
@@ -12,7 +14,8 @@ import {
   waitForMysql
 } from "./lib.mjs";
 
-let container;
+let owner;
+let id;
 
 async function main() {
   const platform = process.platform;
@@ -32,8 +35,10 @@ async function main() {
   };
   validateFixtureInputs(inputs);
 
-  container = `universe-ci-mysql-${sanitizedIdentity()}`;
+  const container = `universe-ci-mysql-${sanitizedIdentity()}`;
   const publishAddress = "127.0.0.1::3306";
+  owner = newOwner();
+  appendCommandValue(process.env.GITHUB_STATE, "owner", owner);
   startFixture(platform, container, [
     "--label", `universe.ci.run=${process.env.GITHUB_RUN_ID}`,
     "--env", `MYSQL_DATABASE=${inputs.database}`,
@@ -50,8 +55,13 @@ async function main() {
     // MySQL's synchronous fallback is sufficient for fixtures and prevents a
     // host-wide io_setup(EAGAIN) from making clean-schema checks flaky.
     "--skip-innodb-use-native-aio"
-  ]);
-  appendCommandValue(process.env.GITHUB_STATE, "container", container);
+  ], {
+    owner,
+    created: (value) => {
+      id = value;
+      appendCommandValue(process.env.GITHUB_STATE, "container_id", id);
+    }
+  });
 
   const port = dockerCommand(platform, ["port", container, "3306/tcp"], { capture: true }).stdout.trim().match(/:(\d+)$/)?.[1];
   if (!port) throw new Error(`Docker did not report a host port for ${container}`);
@@ -69,12 +79,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  if (container) {
-    dockerCommand(process.platform, ["rm", "--force", container], {
-      capture: true,
-      allowFailure: true
-    });
-  }
   console.error(`::error::${error.message}`);
   process.exitCode = 1;
+  if (owner) removeFixture(process.platform, { id, owner });
 });
