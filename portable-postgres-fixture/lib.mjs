@@ -81,6 +81,27 @@ export function dockerCommand(platform, args, options = {}) {
   return command("docker", args, options);
 }
 
+/**
+ * Start the fixture, on another port when the chosen one is taken.
+ *
+ * A rootless daemon picks the host port inside its own network, where it
+ * cannot see what else the machine uses, so the port it picks can be in use.
+ * Docker picks a new one on every start. Any other failure is reported at once.
+ */
+export function startFixture(platform, container, args, { attempts = 5, docker = dockerCommand } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = docker(platform, ["run", "--detach", "--name", container, ...args], { capture: true, allowFailure: true });
+    if (result.status === 0) return;
+    const detail = (result.stderr || result.stdout || "").trim();
+    // The container was created before its port failed, and holds the name.
+    docker(platform, ["rm", "--force", container], { capture: true, allowFailure: true });
+    if (attempt >= attempts || !/address already in use|port is already allocated/i.test(detail)) {
+      throw new Error(`docker exited with ${result.status}: ${detail}`);
+    }
+    console.log(`The port Docker chose for ${container} is in use; trying another (${attempt} of ${attempts})`);
+  }
+}
+
 export function appendCommandValue(path, name, value) {
   if (!path) throw new Error(`GitHub command file is unavailable for ${name}`);
   appendFileSync(path, `${name}=${value}\n`, "utf8");

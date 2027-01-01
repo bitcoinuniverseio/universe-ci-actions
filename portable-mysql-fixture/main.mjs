@@ -7,6 +7,7 @@ import {
   requiredInput,
   sanitizedIdentity,
   selectReachableHost,
+  startFixture,
   validateFixtureInputs,
   waitForMysql
 } from "./lib.mjs";
@@ -33,8 +34,7 @@ async function main() {
 
   container = `universe-ci-mysql-${sanitizedIdentity()}`;
   const publishAddress = "127.0.0.1::3306";
-  dockerCommand(platform, [
-    "run", "--detach", "--name", container,
+  startFixture(platform, container, [
     "--label", `universe.ci.run=${process.env.GITHUB_RUN_ID}`,
     "--env", `MYSQL_DATABASE=${inputs.database}`,
     "--env", `MYSQL_USER=${inputs.user}`,
