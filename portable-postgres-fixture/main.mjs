@@ -7,6 +7,7 @@ import {
   requiredInput,
   sanitizedIdentity,
   selectReachableHost,
+  startFixture,
   validateFixtureInputs,
   waitForPostgres
 } from "./lib.mjs";
@@ -32,8 +33,7 @@ async function main() {
 
   container = `universe-ci-postgres-${sanitizedIdentity()}`;
   const publishAddress = "127.0.0.1::5432";
-  dockerCommand(platform, [
-    "run", "--detach", "--name", container,
+  startFixture(platform, container, [
     "--label", `universe.ci.run=${process.env.GITHUB_RUN_ID}`,
     "--env", `POSTGRES_DB=${inputs.database}`,
     "--env", `POSTGRES_USER=${inputs.user}`,

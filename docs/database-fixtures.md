@@ -18,6 +18,9 @@ when the job fails.
 
 Target `runs-on: [self-hosted, linux-ultra, linux-container-builder]`.
 
+When the host port Docker picks is already in use on the machine, the container is
+removed and started again on another one, up to five times.
+
 ## `portable-mysql-fixture`
 
 ```yaml

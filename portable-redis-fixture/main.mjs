@@ -7,6 +7,7 @@ import {
   requiredInput,
   sanitizedIdentity,
   selectReachableHost,
+  startFixture,
   validateConnectionHost,
   waitForRedis
 } from "./lib.mjs";
@@ -29,8 +30,7 @@ async function main() {
   validateConnectionHost(inputs.connectionHost);
 
   container = `universe-ci-redis-${sanitizedIdentity()}`;
-  dockerCommand(platform, [
-    "run", "--detach", "--name", container,
+  startFixture(platform, container, [
     "--label", `universe.ci.run=${process.env.GITHUB_RUN_ID}`,
     "--publish", "127.0.0.1::6379",
     inputs.image
