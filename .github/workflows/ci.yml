@@ -43,9 +43,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: A taken port is given up and another one tried
+      - name: A fixture removes only its own container
         run: node --test scripts/start-fixture.test.mjs
       - uses: ./universe-docker-env
+      - name: The same with the real Docker daemon
+        run: node --test scripts/start-fixture.live.mjs
       - id: mysql
         uses: ./portable-mysql-fixture
         with:

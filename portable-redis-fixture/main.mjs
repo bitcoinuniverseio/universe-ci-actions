@@ -4,6 +4,8 @@ import {
   appendCommandValue,
   dockerCommand,
   hostCandidates,
+  newOwner,
+  removeFixture,
   requiredInput,
   sanitizedIdentity,
   selectReachableHost,
@@ -12,7 +14,8 @@ import {
   waitForRedis
 } from "./lib.mjs";
 
-let container;
+let owner;
+let id;
 
 async function main() {
   const platform = process.platform;
@@ -29,13 +32,20 @@ async function main() {
   if (!inputs.image.includes("@sha256:")) throw new Error("Redis image must be pinned by sha256 digest");
   validateConnectionHost(inputs.connectionHost);
 
-  container = `universe-ci-redis-${sanitizedIdentity()}`;
+  const container = `universe-ci-redis-${sanitizedIdentity()}`;
+  owner = newOwner();
+  appendCommandValue(process.env.GITHUB_STATE, "owner", owner);
   startFixture(platform, container, [
     "--label", `universe.ci.run=${process.env.GITHUB_RUN_ID}`,
     "--publish", "127.0.0.1::6379",
     inputs.image
-  ]);
-  appendCommandValue(process.env.GITHUB_STATE, "container", container);
+  ], {
+    owner,
+    created: (value) => {
+      id = value;
+      appendCommandValue(process.env.GITHUB_STATE, "container_id", id);
+    }
+  });
 
   const port = dockerCommand(platform, ["port", container, "6379/tcp"], { capture: true }).stdout.trim().match(/:(\d+)$/)?.[1];
   if (!port) throw new Error(`Docker did not report a host port for ${container}`);
@@ -50,12 +60,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  if (container) {
-    dockerCommand(process.platform, ["rm", "--force", container], {
-      capture: true,
-      allowFailure: true
-    });
-  }
   console.error(`::error::${error.message}`);
   process.exitCode = 1;
+  if (owner) removeFixture(process.platform, { id, owner });
 });

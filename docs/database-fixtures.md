@@ -19,7 +19,8 @@ when the job fails.
 Target `runs-on: [self-hosted, linux-ultra, linux-container-builder]`.
 
 When the host port Docker picks is already in use on the machine, the container is
-removed and started again on another one, up to five times.
+removed and a new one is started on another port, up to five times in all. Every
+other failure ends the step at once with Docker's own message.
 
 ## `portable-mysql-fixture`
 
@@ -86,7 +87,7 @@ Both actions:
 | --- | --- |
 | `host` | The address that proved reachable from the runner (see [reaching the fixture](#reaching-the-fixture)) |
 | `port` | The dynamically allocated host port |
-| `container` | The run-scoped container name |
+| `container` | The container name, different for every start |
 
 The port is allocated by Docker, not fixed, so two jobs on the same host never
 collide. Read the host and the port from the outputs; never hardcode `127.0.0.1`,
@@ -121,12 +122,19 @@ out at the fixture rather than in its tests.
 1. Refuse a non-Linux platform and a Docker Engine older than 29.9.3.
 2. Validate the inputs: digest-pinned image, safe database and user names, not
    `root`.
-3. `docker run --detach` with a run-scoped container name and a
-   `universe.ci.run` label carrying the run id, publishing the database port on
-   `127.0.0.1` only.
+3. Save a random mark for this step, `docker create` a container that carries it
+   as the label `universe.ci.fixture`, save the container id, then `docker start`
+   that id. The name holds the run, attempt and job, a random part, and the runner
+   last. A label `universe.ci.run` carries the run id. The database port is
+   published on `127.0.0.1` only.
 4. Wait for the database to answer, then wait for the TCP port.
 5. Publish `host`, `port` and `container`.
-6. In the post step, `docker rm --force` the container.
+6. In the post step, `docker rm --force` the saved container id, and any container
+   that carries the mark of this step. This also covers a job that was cancelled
+   or failed before the database was ready.
+
+Several runners share one Docker daemon. So a fixture never removes a container by
+name: a name that is already taken belongs to another job, and the step fails.
 
 MySQL is started with `--skip-innodb-use-native-aio`. Test runners share finite
 host AIO capacity between isolated jobs, and MySQL's synchronous fallback is

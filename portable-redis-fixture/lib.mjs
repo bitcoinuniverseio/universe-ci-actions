@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { promises as dns } from "node:dns";
 import net from "node:net";
@@ -31,17 +32,32 @@ export function assertDockerMeetsPin(version, pin = DOCKER_MIN_VERSION) {
   }
 }
 
-export function sanitizedIdentity(environment = process.env) {
-  const identity = [
-    environment.GITHUB_RUN_ID,
-    environment.GITHUB_RUN_ATTEMPT,
-    environment.GITHUB_JOB,
-    environment.RUNNER_NAME
-  ].join("-").toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
-  if (!identity || identity.replace(/-/g, "").length === 0) {
+/** The value in characters Docker accepts in a name. Only a value that is too long is cut, and then a hash of all of it is added. */
+function namePart(value, max) {
+  const text = String(value ?? "");
+  const clean = text.toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - 13)}-${createHash("sha256").update(text).digest("hex").slice(0, 12)}`;
+}
+
+/**
+ * The part of the container name that belongs to this one start. Several
+ * runners share a Docker daemon, so the runner name always stays in it. It
+ * stays last, because host cleanup reads it from the end of the name. The
+ * random part keeps two starts apart even when everything else is equal. At
+ * most 90 characters.
+ */
+export function sanitizedIdentity(environment = process.env, random = randomBytes(6).toString("hex")) {
+  const run = [
+    namePart(environment.GITHUB_RUN_ID, 16),
+    namePart(environment.GITHUB_RUN_ATTEMPT, 4),
+    namePart(environment.GITHUB_JOB, 24)
+  ].join("-");
+  const runner = namePart(environment.RUNNER_NAME, 30);
+  if (`${run}${runner}`.replace(/-/g, "").length === 0) {
     throw new Error("GitHub Actions run identity is unavailable");
   }
-  return identity.slice(0, 90);
+  return `${run}-${random}-${runner}`;
 }
 
 export function requiredInput(name, environment = process.env) {
@@ -73,24 +89,61 @@ export function dockerCommand(platform, args, options = {}) {
   return command("docker", args, options);
 }
 
+const CONTAINER_ID = /^[0-9a-f]{64}$/;
+const OWNER_LABEL = "universe.ci.fixture";
+const PORT_TAKEN = /\b(?:tcp[46]?|port)\b[^\n]*address already in use|port is already allocated/i;
+
+/** A random mark for the containers of this one step, saved before the first one is created. */
+export function newOwner() {
+  return randomBytes(16).toString("hex");
+}
+
 /**
- * Start the fixture, on another port when the chosen one is taken.
+ * Start the fixture, on another port when the chosen one is taken, and return
+ * the id of its container.
  *
  * A rootless daemon picks the host port inside its own network, where it
  * cannot see what else the machine uses, so the port it picks can be in use.
  * Docker picks a new one on every start. Any other failure is reported at once.
+ *
+ * Creating and starting are two calls, so the id is known, and saved through
+ * `created`, before anything can fail. Only that id is ever removed: a name
+ * that is already taken belongs to another job.
  */
-export function startFixture(platform, container, args, { attempts = 5, docker = dockerCommand } = {}) {
+export function startFixture(platform, container, args, { owner, created = () => {}, attempts = 5, docker = dockerCommand } = {}) {
+  const options = { capture: true, allowFailure: true };
+  const failure = (result) => new Error(`docker exited with ${result.status}: ${(result.stderr || result.stdout || "").trim()}`);
   for (let attempt = 1; ; attempt += 1) {
-    const result = docker(platform, ["run", "--detach", "--name", container, ...args], { capture: true, allowFailure: true });
-    if (result.status === 0) return;
-    const detail = (result.stderr || result.stdout || "").trim();
-    // The container was created before its port failed, and holds the name.
-    docker(platform, ["rm", "--force", container], { capture: true, allowFailure: true });
-    if (attempt >= attempts || !/address already in use|port is already allocated/i.test(detail)) {
-      throw new Error(`docker exited with ${result.status}: ${detail}`);
-    }
+    const create = docker(platform, ["create", "--name", container, "--label", `${OWNER_LABEL}=${owner}`, ...args], options);
+    if (create.status !== 0) throw failure(create);
+    const id = create.stdout.trim().split("\n").at(-1);
+    if (!CONTAINER_ID.test(id)) throw new Error(`Docker did not report a container id for ${container}`);
+    created(id);
+    const start = docker(platform, ["start", id], options);
+    if (start.status === 0) return id;
+    docker(platform, ["rm", "--force", id], options);
+    if (attempt >= attempts || !PORT_TAKEN.test(start.stderr || start.stdout || "")) throw failure(start);
     console.log(`The port Docker chose for ${container} is in use; trying another (${attempt} of ${attempts})`);
+  }
+}
+
+/**
+ * Remove what this step created, and nothing else: the saved container id,
+ * and any container with this step's own mark, for a step that was stopped
+ * before it could save the id.
+ */
+export function removeFixture(platform, { id, owner }, docker = dockerCommand) {
+  const options = { capture: true, allowFailure: true };
+  const own = new Set(CONTAINER_ID.test(id ?? "") ? [id] : []);
+  if (owner) {
+    const marked = docker(platform, ["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${OWNER_LABEL}=${owner}`], options);
+    for (const line of (marked.stdout || "").split("\n")) if (CONTAINER_ID.test(line)) own.add(line);
+  }
+  for (const container of own) {
+    const removal = docker(platform, ["rm", "--force", container], options);
+    if (removal.status !== 0 && !/no such container/i.test(removal.stderr || "")) {
+      console.log(`::warning::Fixture container ${container} was not removed: ${(removal.stderr || "").trim()}`);
+    }
   }
 }
 
